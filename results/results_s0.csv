@@ -1,0 +1,13 @@
+sampling,model,s,seq,REE,us_per_event,events
+1.0,scaling,2,S0_v1,83.46,1.163,976439
+1.0,scaling,2,Avg,83.46,1.163,
+1.0,scaling,3,S0_v1,88.05,1.6,976439
+1.0,scaling,3,Avg,88.05,1.6,
+1.0,translation,2,S0_v1,83.31,1.605,976439
+1.0,translation,2,Avg,83.31,1.605,
+1.0,translation,3,S0_v1,88.05,2.179,976439
+1.0,translation,3,Avg,88.05,2.179,
+1.0,six_dof,2,S0_v1,66.67,2.959,976439
+1.0,six_dof,2,Avg,66.67,2.959,
+1.0,six_dof,3,S0_v1,76.57,3.957,976439
+1.0,six_dof,3,Avg,76.57,3.957,

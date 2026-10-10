@@ -1,0 +1,9 @@
+sampling,model,s,seq,REE,us_per_event,events
+1.0,translation,2,S0_v2,39.82,1.951,3942024
+1.0,translation,2,S0_v4,31.36,2.064,3941296
+1.0,translation,2,S0_v8,30.75,2.277,3940536
+1.0,translation,2,Avg,33.98,2.097,
+1.0,translation,3,S0_v2,51.66,3.191,3942024
+1.0,translation,3,S0_v4,39.26,3.369,3941296
+1.0,translation,3,S0_v8,33.21,3.731,3940536
+1.0,translation,3,Avg,41.38,3.43,
