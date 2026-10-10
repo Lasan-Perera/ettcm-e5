@@ -3,15 +3,22 @@
 Purpose: test the whole pipeline before (and alongside) the real VL data, and
 later build controlled multi-motion scenes for E5.
 
-Scene: a camera translating with constant velocity nu (paper convention,
-camera frame, nu_z > 0 = approaching) above a textured plane n.P = D that is
-fronto-parallel (tilt = 0) or tilted about the camera x-axis.
+Scene: a camera moving with constant body-frame velocity (nu, omega) (paper
+convention, camera frame, nu_z > 0 = approaching) in front of a textured plane
+n.P = D that is fronto-parallel (tilt = 0) or tilted about the camera x-axis.
+omega = 0 (default) is pure translation; omega = (0, w_y, 0) with nu = (0, 0, nu_z)
+is the Driving model's motion (forward + yaw).
+Camera pose (world <- camera), constant body twist, closed form (SE(3) exp):
+    R(t) = exp(t [omega]x),   c(t) = V(t) nu,
+    V(t) = t I + (1 - cos th)/|w| K + (t - sin th/|w|) K^2,  K = [w/|w|]x, th = |w| t
+so that a static point P (camera frame) moves as dP/dt = -nu - omega x P.
 Rendering: per pixel, cast a ray, intersect the plane, read a smooth analytic
 texture. Events: idealised DVS model, an event every time the log intensity at
 a pixel moves by the contrast threshold C since its last event; timestamps are
 linearly interpolated between rendered frames.
-Ground truth: per-pixel divergence mu = nu_z / Z (Eq. 1); the global GT is its
-image mean, written every `gt_period` seconds, like VL's divergence.txt.
+Ground truth: per-pixel divergence mu = nu_z / Z (Eq. 1, nu_z in the camera
+frame, constant here); the global GT is its image mean, written every
+`gt_period` seconds, like VL's divergence.txt.
 """
 
 import os
@@ -43,9 +50,24 @@ class Texture:
         return np.clip(0.5 + 0.35 * np.tanh(val), 0.05, 0.95)
 
 
-def render(t, nu, plane_n, plane_d, tex, e1, e2, rays):
+def camera_pose(t, nu, omega):
+    """World <- camera rotation R and centre c at time t (world = camera at t=0)."""
+    w = np.linalg.norm(omega)
+    if w == 0.0:
+        return None, nu * t
+    k = np.asarray(omega, float) / w
+    K = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    th = w * t
+    R = np.eye(3) + np.sin(th) * K + (1.0 - np.cos(th)) * K @ K
+    V = t * np.eye(3) + (1.0 - np.cos(th)) / w * K + (t - np.sin(th) / w) * K @ K
+    return R, V @ nu
+
+
+def render(t, nu, plane_n, plane_d, tex, e1, e2, rays, omega=None):
     """Log-intensity image and depth map at time t."""
-    c = nu * t                                    # camera centre (world = cam at t=0)
+    R, c = camera_pose(t, nu, np.zeros(3) if omega is None else omega)
+    if R is not None:
+        rays = rays @ R.T                         # camera rays -> world directions
     lam = (plane_d - plane_n @ c) / (rays @ plane_n)   # ray length (d_z = 1 -> depth)
     pts = c[None, None, :] + lam[..., None] * rays
     u = pts @ e1
@@ -55,10 +77,11 @@ def render(t, nu, plane_n, plane_d, tex, e1, e2, rays):
 
 def generate(out_dir, width=160, height=120, f=150.0, nu=(0.0, 0.0, 0.5),
              z0=3.0, tilt_deg=0.0, duration=3.0, frame_dt=1e-3, contrast=0.15,
-             gt_period=0.1, seed=0, noise_rate_hz=0.0):
+             gt_period=0.1, seed=0, noise_rate_hz=0.0, omega=(0.0, 0.0, 0.0)):
     rng = np.random.default_rng(seed)
     os.makedirs(out_dir, exist_ok=True)
     nu = np.asarray(nu, float)
+    omega = np.asarray(omega, float)
     cx, cy = (width - 1) / 2.0, (height - 1) / 2.0
     K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
     tilt = np.radians(tilt_deg)
@@ -70,7 +93,7 @@ def generate(out_dir, width=160, height=120, f=150.0, nu=(0.0, 0.0, 0.5),
     xs, ys = np.meshgrid(np.arange(width), np.arange(height))
     rays = np.stack([(xs - cx) / f, (ys - cy) / f, np.ones_like(xs, float)], -1)
 
-    L_prev, _ = render(0.0, nu, plane_n, plane_d, tex, e1, e2, rays)
+    L_prev, _ = render(0.0, nu, plane_n, plane_d, tex, e1, e2, rays, omega)
     L_ref = L_prev.copy()
     chunks_t, chunks_x, chunks_y, chunks_p = [], [], [], []
     gt_t, gt_mu = [], []
@@ -78,7 +101,7 @@ def generate(out_dir, width=160, height=120, f=150.0, nu=(0.0, 0.0, 0.5),
     n_frames = int(round(duration / frame_dt))
     for i in range(1, n_frames + 1):
         t = i * frame_dt
-        L, depth = render(t, nu, plane_n, plane_d, tex, e1, e2, rays)
+        L, depth = render(t, nu, plane_n, plane_d, tex, e1, e2, rays, omega)
         diff = L - L_ref
         n_cross = np.floor(np.abs(diff) / contrast).astype(int)
         yy, xx = np.nonzero(n_cross)

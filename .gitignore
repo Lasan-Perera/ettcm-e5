@@ -55,6 +55,7 @@ data_old_v4/
 *.h5
 *.zip
 out_*.npz
+build_cpp_ref/
 # --- Editor / OS ---
 .vscode/
 .idea/

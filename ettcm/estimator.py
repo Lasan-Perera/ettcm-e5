@@ -16,7 +16,7 @@ One event e_i = (t_i, x_i, p_i) is processed as follows
      residual               r_ij = x_i - x'_j
      weight                 W_ij = w_j * exp(-0.5 |r_ij|^2)  (Gaussian Potential, Eq. 7)
      update  (Psi + L) d = -psi + L (gamma_prev - gamma)    (Eq. 8 + priors l_theta, l_rho)
-   then clamp |nu| <= 1 (scale gauge, Sec. 3.6).
+   then fix the scale gauge: |nu| <= 1, or |nu_z| = 1 for DRIVING (Sec. 3.6, 4.2).
 6. Store rho_i in the inverse-depth map, compute flow v_i = B(p_i, rho_i) theta,
    write t_i into the SAE.  Per-event TTC: tau_i = 1 / (-rho_i * nu_z)  (Eq. 1).
 
@@ -37,8 +37,8 @@ from numba import njit
 from .calibration import Calibration
 from .global_decay import ACTIVITY, make_decay_state, update_decay
 from .leaky_sampling import leaky_sample
-from .motion_models import (N_LIN, N_VARS, SIX_DOF, DRIVING, MODEL_NAMES,
-                            fill_b, fill_b_param, fill_jac_six_dof)
+from .motion_models import (N_LIN, N_VARS, SIX_DOF, MODEL_NAMES, apply_scale_gauge,
+                            fill_b, fill_b_param, fill_jac, fill_jac_six_dof)
 
 
 @dataclass
@@ -258,18 +258,9 @@ def _run(model, n_vars, n_lin, s, w_thresh, d_min, n_iter, fx, fy, cx, cy,
                                     r0 -= dt * B[0, k] * theta[k]
                                     r1 -= dt * B[1, k] * theta[k]
                             else:
-                                fill_b(model, q0, q1, fx, fy, rho, B)
-                                for k in range(n_vars):
-                                    J[0, k] = -dt * B[0, k]
-                                    J[1, k] = -dt * B[1, k]
-                                # d r / d lambda = (d r / d nu) nu   (r is linear in rho*nu)
-                                j0 = 0.0
-                                j1 = 0.0
-                                for k in range(n_lin):
-                                    j0 += J[0, k] * theta[k]
-                                    j1 += J[1, k] * theta[k]
-                                J[0, n_vars] = j0
-                                J[1, n_vars] = j1
+                                # J = [-dt B(rho) | d r / d lambda]   (motion_models.fill_jac)
+                                fill_jac(model, n_vars, n_lin, dt, q0, q1, fx, fy, rho,
+                                         theta, B, J)
                                 for k in range(n_vars):
                                     r0 += J[0, k] * theta[k]
                                     r1 += J[1, k] * theta[k]
@@ -298,13 +289,8 @@ def _run(model, n_vars, n_lin, s, w_thresh, d_min, n_iter, fx, fy, cx, cy,
                             theta[1] = rho * v3[1] - theta[3]
                             theta[2] = v3[2]
                     else:
-                        vn = 0.0
-                        for k in range(n_lin):
-                            vn += theta[k] * theta[k]
-                        vn = math.sqrt(vn)
-                        if (model == DRIVING and vn > 0.0) or vn > 1.0:
-                            for k in range(n_lin):
-                                theta[k] /= vn
+                        # scale gauge: DRIVING |nu_z| = 1, others |nu| <= 1
+                        apply_scale_gauge(model, n_lin, theta)
                         rho = math.exp(theta[n_vars])
                     dn = 0.0
                     for a in range(nm):

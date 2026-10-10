@@ -10,7 +10,7 @@ Written from the paper and checked line by line against the official C++ logic
 ```bash
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m pytest -q tests                              # 7 tests, ~15 s
+python -m pytest -q tests                              # 23 tests, ~30 s
 ```
 
 ## Data
@@ -38,6 +38,9 @@ python scripts/visualize_ttcm.py out_2D-1.npz --times 5 10 14
 # synthetic sequence with exact ground truth (VL file layout)
 python scripts/make_synthetic.py --out datasets/synthetic/fast --width 320 --height 240 \
     --focal 300 --nu 0 0 1.5 --z0 3 --duration 1.4
+# forward + yaw (Driving-model motion)
+python scripts/make_synthetic.py --out datasets/synthetic/driving --width 128 --height 96 \
+    --focal 120 --nu 0 0 1.5 --omega 0 0.4 0 --z0 3 --duration 0.8 --seed 3
 ```
 
 ## File map (pipeline order)
@@ -48,12 +51,13 @@ python scripts/make_synthetic.py --out datasets/synthetic/fast --width 320 --hei
 | `ettcm/leaky_sampling.py` | spatial down-sampling | Supp. Tab. 6 |
 | `ettcm/calibration.py` | `calib.txt`, undistortion lookup table | — |
 | `ettcm/global_decay.py` | event activity a(t), weights | Eq. 11 |
-| `ettcm/motion_models.py` | B matrices: scaling, driving, translation, 6-DOF | Eq. 9, Sec. 4.2 |
+| `ettcm/motion_models.py` | B matrices, Jacobian + λ column, scale gauge (\|ν_z\|=1 for Driving) | Eq. 9, Sec. 3.6, 4.2 |
 | `ettcm/estimator.py` | per-event Gauss-Newton on [θ, log ρ] | Eqs. 6-10, Sec. 3.5-3.6 |
 | `ettcm/divergence.py` | global divergence + REE protocol | Eq. 12, Tab. 2 |
 | `ettcm/metrics.py` | REE, AEE, Out, AREE, AAE, GT divergence map | Eqs. 12-15 |
 | `ettcm/visualize.py` | flow / TTCM images | Figs. 4-6 |
-| `ettcm/synthetic.py` | synthetic events with exact GT | — |
+| `ettcm/synthetic.py` | synthetic events with exact GT (translation + optional rotation) | — |
+| `tools/cpp_ref/` | C++ harness on the official headers → `tests/fixtures/` | — |
 
 ## Validation against the official C++ (built from the repo, same inputs)
 
@@ -73,6 +77,31 @@ REE (%) on synthetic sequences, `-e 0.01 -m 1000 -l 1`:
 
 Residual gaps come from float32 (C++) vs float64 (here); 6-DOF is the most sensitive.
 Runtime: 1.6–8 µs/event (numba) vs 0.8–2.4 µs (paper, C++).
+
+### Driving model (R1)
+
+The official repo has no Driving executable; `tools/cpp_ref` builds one
+(`global_divergence_driving`) plus `cpp_ref`, which dumps B / Jacobian / λ column
+for every model and per-event traces of `GlobalMotionInverseDepth<Driving>`.
+
+```bash
+cmake -S tools/cpp_ref -B build_cpp_ref && cmake --build build_cpp_ref -j
+python tools/cpp_ref/make_fixtures.py --bin build_cpp_ref/cpp_ref   # refresh fixtures
+```
+
+Synthetic forward + yaw (128×96, ν_z 1.5 m/s, ω_y 0.4 rad/s, 513k events), `-s 2`:
+
+| | Official | This |
+|---|---|---|
+| REE (%) | 219.56 | 218.91 |
+| ν_z per event | +1 | +1 (identical on all events) |
+| ω_y (code sign), last 20 % | −0.179 | −0.177 |
+
+Finding (both implementations): with θ = 0 at start, the first Gauss-Newton step
+fixes sign(ν_z) and the |ν_z| = 1 gauge + motion prior (1000) make every later step
+≪ 2, so the sign never changes. It is decided by start-up noise; here it lands on
+the receding branch (μ < 0, REE ≈ 200 %). Started on the approaching branch
+(`est.theta[0] = -1`), the same port gives REE 16.5 % and ω_y = −0.44 (truth −0.4).
 
 Finding: on the slow sequence the **scaling** model converges to the wrong sign of ν_z
 in both implementations (low pixel speed → method failure mode, not a port bug).
